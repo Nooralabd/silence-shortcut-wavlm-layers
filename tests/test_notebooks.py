@@ -3088,3 +3088,37 @@ def test_an_existing_file_that_changed_stops_the_vad_notebook_at_the_end(monkeyp
     assert [os.path.relpath(path, VAD_RESULT["root"]).replace(os.sep, "/") for path in failed["file"]] == [file]
     assert failed["status"].tolist() == [status] and "vad run finished" not in VAD_RESULT["out"]
     assert VAD_RESULT["events"][-1] == "tables"                            # everything ran; the stop is the last cell
+
+
+# The figures notebook: saved tables only, two languages, two check tables.
+
+FIGURES_NOTEBOOK = REPO / "notebooks/09_paper_tables_and_figures.ipynb"
+
+
+def test_the_figures_notebook_reads_saved_tables_only_and_draws_both_languages():
+    from ssl_silence import labels
+    from ssl_silence.paper import figures
+
+    assert FIGURES_NOTEBOOK in NOTEBOOKS
+    code_cells = cells(FIGURES_NOTEBOOK, "code")
+    code, text = "\n".join(code_cells), " ".join("\n".join(cells(FIGURES_NOTEBOOK, "markdown")).split())
+    order = [code.index(part) for part in (
+        "legacy = verify.load_map(MAP_PATH)", "tables, sources = figures.read_sources(cfg.ROOT)",
+        'record("figure_sources", sources)', "report = figures.build(tables, cfg.figures_dir())",
+        'record("figures", report)', "display(Image(filename=row.png")]
+    assert order == sorted(order)
+    # Both check tables stop the notebook, and nothing is trained, extracted or scored.
+    assert code.count("stop=False") == 0
+    own = "\n".join(code_cells[-3:])                       # the cells after the shared first cells
+    assert own.startswith("from ssl_silence import labels") and len(code_cells) == 9
+    for word in ("load_encoder", "torch", "training", "extraction", "write_shard", "ScoreTables", "to_csv",
+                 "savefig", "plots.", "pd.read_csv"):
+        assert word not in own, word
+    assert labels.LANGUAGES == ("en", "tr")
+    for piece in ("Nothing is trained and no encoder is loaded", "`figures/en/` and `figures/tr/`",
+                  "with the same file names in both", "All labels come from `ssl_silence.labels`",
+                  "decimal comma", "Unicode minus sign", "are not touched",
+                  "the sha256 must be the one its meta file records"):
+        assert piece in text, piece
+    for name in figures.NAMES:
+        assert f"`{name}`" in text, name

@@ -11,7 +11,7 @@ label, not a number.
 from __future__ import annotations
 
 import re
-from typing import Sequence
+from typing import Mapping, Sequence
 
 import pandas as pd
 
@@ -19,6 +19,8 @@ from . import tables as T
 
 NUMBER = re.compile(r"[-+]?\d+(?:\.\d+)?")
 REPORT_COLUMNS = ["table", "row", "row_label", "number", "built", "manuscript", "problem"]
+INNER_TABULAR = re.compile(r"\\begin\{tabular\}(\[[^\]]*\])?\{(?:[^{}]|\{[^{}]*\})*\}"
+                           r"((?:(?!\\begin\{tabular)[\s\S])*?)\\end\{tabular\}")
 
 
 def read_tex(path: str) -> str:
@@ -47,6 +49,14 @@ def split_cells(row: str) -> list[str]:
     return [cell.strip() for cell in re.split(r"(?<!\\)&", row)]
 
 
+def flatten_cells(tex: str) -> str:
+    """A table whose cells hold a tabular of their own (a cell on two lines), with those cells on one line."""
+    while tex.count("\\begin{tabular") > 1:
+        inner = list(INNER_TABULAR.finditer(tex))[-1]
+        tex = tex[:inner.start()] + inner.group(2).replace("\\\\", " ") + tex[inner.end():]
+    return tex
+
+
 def tabular_rows(tex: str, label: str) -> list[str]:
     """The data rows of the tabular that belongs to ``\\label{<label>}``: the
     rows after the first ``\\midrule`` (every row when there is none)."""
@@ -57,7 +67,7 @@ def tabular_rows(tex: str, label: str) -> list[str]:
     end = tex.find("\\end{table", position)
     if start < 0 or end < 0:
         raise ValueError(f"{label}: not inside a table environment")
-    found = re.search(r"\\begin\{tabular\*?\}.*?\n(.*?)\\end\{tabular\*?\}", tex[start:end], re.S)
+    found = re.search(r"\\begin\{tabular\*?\}.*?\n(.*?)\\end\{tabular\*?\}", flatten_cells(tex[start:end]), re.S)
     if not found:
         raise ValueError(f"{label}: no tabular in its table")
     body = strip_comments(found.group(1))
@@ -101,24 +111,26 @@ def compare_rows(label: str, built: Sequence[Sequence[str]], manuscript_rows: Se
 
 
 def compare_tables(tables_dir: str, tex_path: str, labels: Sequence[str] | None = None,
-                   encoder: str = "wavlm-base") -> pd.DataFrame:
+                   encoder: str = "wavlm-base", registry: Mapping[str, dict] = T.TABLES) -> pd.DataFrame:
     """Rebuild the tables and compare them with the manuscript.
 
     Returns one row per difference (columns REPORT_COLUMNS); an empty table
     means that every number of every compared table is identical. A table
-    whose label is missing from the manuscript is one difference.
+    whose label is missing from the manuscript is one difference. ``registry``
+    is the set of tables of the source: ``T.TABLES`` (the arXiv version),
+    ``T.ARTICLE`` or ``T.ONLINE_RESOURCE`` (the journal version).
     """
     tex = read_tex(tex_path)
     problems: list[dict] = []
-    for label in (labels or T.TABLES):
-        _, built = T.build(label, tables_dir, encoder)
+    for label in (labels or registry):
+        _, built = T.build(label, tables_dir, encoder, registry)
         try:
             manuscript_rows = tabular_rows(tex, label)
         except (KeyError, ValueError) as error:
             problems.append({"table": label, "row": 0, "row_label": "", "number": 0, "built": len(built),
                              "manuscript": float("nan"), "problem": str(error.args[0])})
             continue
-        problems += compare_rows(label, built, manuscript_rows, T.TABLES[label]["label_cells"])
+        problems += compare_rows(label, built, manuscript_rows, registry[label]["label_cells"])
     return pd.DataFrame(problems, columns=REPORT_COLUMNS)
 
 

@@ -31,6 +31,9 @@ def pytest_addoption(parser):
     parser.addoption("--manuscript", default=None,
                      help="manuscript .tex file: the rebuilt tables and the in-text numbers are "
                           "compared with it")
+    parser.addoption("--online-resource", default=None,
+                     help="Online Resource 1 of the journal version (.tex): --manuscript is then the "
+                          "article of the journal version, and Tables S1 to S3 are compared with this file")
     parser.addoption("--tables", default=str(REPO / "results"),
                      help="folder of the result tables that the paper modules read")
 
@@ -42,6 +45,12 @@ def manuscript(request) -> str:
     if not path:
         pytest.skip("pass --manuscript <file.tex> (and --tables <folder>) to compare with the manuscript")
     return path
+
+
+@pytest.fixture(scope="session")
+def online_resource(request) -> str | None:
+    """The file given with --online-resource, or None (the arXiv version)."""
+    return request.config.getoption("--online-resource")
 
 
 @pytest.fixture(scope="session")

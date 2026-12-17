@@ -76,7 +76,11 @@ def test_effects_by_layer_figure(original, parity_record):
     for ci in ("spk", "file"):
         new = P.effects_by_layer_figure(effects, ci=ci)
         old, _ = O.effects_by_layer_figure(old_table, ci=ci)
-        differences += [0.0 if text_of(new) == text_of(old) else np.inf,
+        # One text differs on purpose: the original wrote "95 %" in the title of
+        # the legend, this figure writes "95%" (a correction asked for in review).
+        old_text = sorted(text.replace("95 %", "95%") for text in text_of(old))
+        assert text_of(new) != text_of(old)
+        differences += [0.0 if text_of(new) == old_text else np.inf,
                         0.0 if list(new.get_size_inches()) == list(old.get_size_inches()) else np.inf,
                         0.0 if P.figure_colours(new) == P.figure_colours(old) else np.inf]
         assert len(new.axes) == len(old.axes) == 4

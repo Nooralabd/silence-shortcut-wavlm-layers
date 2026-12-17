@@ -98,6 +98,53 @@ def test_helpers_of_the_entries_added_for_the_introduction_and_the_statistics():
     assert mixed != mixed                                                                 # they differ
 
 
+def test_helpers_of_the_entries_added_for_the_journal_version():
+    assert I.scientific(1.898641e-07, 1) == [(1.9, 1), (-7, 0)]
+    assert I.scientific(9.96e-4, 1) == [(1.0, 1), (-3, 0)]                  # rounded once
+    # A table in the folder of an encoder keeps the rows of that encoder.
+    assert I.encoder_of(I.HUBERT_RANK) == "hubert-base" and I.encoder_of("vad/" + T.RANK) == "wavlm-base"
+    assert I.encoder_of(T.RANK) == I.encoder_of(I.SILENCE_SUMMARY) == "wavlm-base"
+    rank = pd.DataFrame({"encoder": ["hubert-base", "hubert-base", "wavlm-base"], "condition": "trim40",
+                         "test_set": "eval", "pooling": ["stats", "mean", "stats"],
+                         "kendall_tau": [0.375, 0.375, 0.5], "best_layer_clean": [3, 3, 5],
+                         "best_layer_trimmed": [6, 5, 5]})
+    tables = I.Tables.of({I.HUBERT_RANK: rank, T.RANK: rank})
+    assert tables.col(I.HUBERT_RANK, "kendall_tau").tolist() == [0.375, 0.375]
+    assert tables.col(T.RANK, "kendall_tau").tolist() == [0.5]
+    assert I._shared(tables, I.HUBERT_RANK, ("kendall_tau",), test_set="eval") == [(0.375, 2)]
+    assert I._hubert_best(tables, "eval", "clean") == 3.0
+    trimmed = I._hubert_best(tables, "eval", "trimmed")
+    assert trimmed != trimmed                                               # the poolings differ
+    with pytest.raises(I.SourceMissing, match="one best layer"):
+        I._hubert_share(tables, "eval", "stats", "trimmed", trimmed)
+    outcome = pd.DataFrame({"finding": ["effect", "effect", "duration"], "condition": "trim40",
+                            "test_set": ["eval", "itw", "itw"], "n_in_rule": [24, 12, 6],
+                            "n_replicated": [24, 6, 5]})
+    tables = I.Tables.of({I.REPLICATION: outcome})
+    assert I._replicated(tables) == [(35, 0), (42, 0)]                      # replicated, under the rule
+    assert I._replicated(tables, finding="effect", test_set="itw") == [(6, 0), (12, 0)]
+    with pytest.raises(I.SourceMissing):
+        I._replicated(tables, finding="per_attack")
+    multiple = pd.DataFrame({"condition": "trim40", "layer": [3, 4, 5, 5, 6],
+                             "spk_excludes_zero": [True, True, True, False, True],
+                             "significant_holm": [True, True, False, True, True],
+                             "significant_bh": [True, False, True, True, True]})
+    assert I._significant_after_both(I.Tables.of({I.MULTIPLE: multiple})) == [(3, 0), (1, 0)]
+    attacks = pd.DataFrame({"condition": "trim40", "pooling": "stats", "layer": 4,
+                            "attack": ["A07", "A08", "A09", "A10"], "estimate": [1.0, 2.0, -1.0, 0.5],
+                            "spk_excludes_zero": [True, True, True, False]})
+    vad = attacks.assign(condition="vad", estimate=[3.0, -2.0, -0.5, 0.25],
+                         spk_excludes_zero=[True, True, False, False])
+    tables = I.Tables.of({I.VAD_PER_ATTACK: vad, T.PER_ATTACK: attacks})
+    # A07 and A10 agree; A08 has the other sign, A09 the other significance.
+    assert I._vad_attacks_as_at_40(tables) == [(4, 0), (2, 0)]
+    with pytest.raises(I.SourceMissing):
+        I._vad_attacks_as_at_40(I.Tables.of({I.VAD_PER_ATTACK: vad, T.PER_ATTACK: attacks.iloc[:3]}))
+    report = I.coverage(r"\section{Results} package webrtcvad-wheels 2.0.14.post1 as 16-bit PCM; "
+                        r"Table~S2 in Online Resource~1")
+    assert set(report["state"]) == {"structural"} and len(report) == 3
+
+
 def test_the_probe_entries_are_compared_with_the_numbers_the_manuscript_prints():
     entries = I.probe_entries()
     assert [entry.key for entry in entries] == ["probe_sample", "probe_lead", "probe_length"]
@@ -229,9 +276,15 @@ def test_registry_is_well_formed():
         assert bool(entry.expected) == (entry.kind == "statement"), entry.key
         assert (entry.values is None) == (entry.kind in I.UNCOMPARED), entry.key
         I.template_regex(entry.template)
-        assert re.fullmatch(r"abstract|\d(\.\d)?", entry.section), entry.key
+        assert re.fullmatch(r"abstract|\d(\.\d+)?", entry.section), entry.key
     sections = {entry.section for entry in I.ENTRIES}
-    assert {"abstract", "3.2", "4.1", "4.2", "4.3", "4.4", "4.5", "4.6", "4.7", "4.8"} <= sections
+    assert {"abstract", "3.2", "4.1", "4.2", "4.3", "4.4", "4.5", "4.6", "4.7", "4.8", "4.9",
+            "4.10"} <= sections
+    # Every table that an entry may read is named once, and the tables of another condition or
+    # encoder by their folder.
+    assert len(I.SOURCES) == len(set(I.SOURCES)) == 37
+    assert {name.split("/")[0] for name in I.SOURCES if "/" in name} == {
+        "measurements", "vad", "hubert-base", "wavlm-large"}
     # The numbers the first author asked for by name.
     assert {"fallback_per_class_itw", "fallback_per_class_asvspoof", "removed_eval", "removed_itw",
             "padded_against_unpadded"} <= set(keys)
@@ -393,3 +446,16 @@ def test_the_quiet_files_are_compared_with_the_stated_number():
         I.compare_quiet(quiet([0] * 5, top_db=20.0))
     report = I.coverage(r"\section{Results} RMS below $10^{-3}$, so that the floor of $10^{-5}$ lies")
     assert set(report["state"]) == {"structural"} and len(report) >= 2
+
+
+def test_the_version_of_a_named_tool_is_structural():
+    """A declaration names a tool with its version and its maker; the version is not a result."""
+    report = I.coverage(r"\section{Results} the authors used Some Tool 5.5 (Maker) in order to; "
+                        r"an EER of 5.5 (mean pooling) and an EER 5.5 (Table 5.5) and tool 5.5 (Maker)")
+    assert report["number"].tolist() == ["5.5"] * 5
+    assert report["state"].tolist() == ["structural"] + ["unchecked"] * 4
+
+
+def test_an_arxiv_identifier_is_structural():
+    report = I.coverage(r"\section{Results} a preprint on arXiv (arXiv:2611.32457); an EER of 2611.32457")
+    assert report["state"].tolist() == ["structural", "unchecked"]

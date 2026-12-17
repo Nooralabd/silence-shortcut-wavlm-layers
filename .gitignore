@@ -24,6 +24,9 @@ features/
 scores/
 *asv*.scores.txt
 
+# Figures exported for a journal (drawn from the tables on Drive; not committed)
+figures_paper/
+
 # Python
 __pycache__/
 *.py[cod]

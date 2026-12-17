@@ -6,7 +6,10 @@ none is typed by hand. The fixed conventions are in
 
 Paths are relative to `tables/<encoder>/` under the Drive root unless they
 start with `measurements/`; the copies the paper cites are in `results/`
-with `results/MANIFEST.csv` (path, rows, sha256).
+with `results/MANIFEST.csv` (path, rows, sha256). In `results/` the tables
+of WavLM Base are at the top, with its voice activity detector condition
+in `vad/`; those of HuBERT Base are in `hubert-base/` and those of WavLM
+Large in `wavlm-large/`.
 
 ## Tables and figures
 
@@ -28,6 +31,23 @@ with `results/MANIFEST.csv` (path, rows, sha256).
 | Residual silence (text) | `measurements/residual_silence_summary.csv`, `measurements/residual_silence_baseline.csv` | `silence.summarise`, `silence.silence_only_baselines` | `notebooks/05_silence_measurements.ipynb` |
 | Probes (`fig:probes`, `tab:probes`, text) | `probe_r2.csv` (every layer, target and scheme, real and shuffled; one table per condition, clean and trim40), `probe_r2_table.csv` (all layers, mean ± SD as text), `probe_r2_selected.csv` (layers 1, 4, 8 and 12, speaker folds) | `probes.run_probes` | `notebooks/07_probes.ipynb` |
 
+The journal version adds:
+
+| Paper item | CSV | Function | Notebook |
+|---|---|---|---|
+| Holm and Benjamini-Hochberg (`tab:multiple`) | `multiple_comparisons_summary_wavlm-base.csv`, `multiple_comparisons_wavlm-base.csv` | `multiplicity.write_tables` | `python -m ssl_silence.multiplicity` on `effects_2x2.csv` |
+| Noise ceiling (`tab:ceiling`) | `rank_noise_ceiling.csv`, `rank_noise_ceiling_splits.csv` | `ranking.noise_ceiling` | `notebooks/08_analysis.ipynb` |
+| Replication units (`tab:hubert`) | `hubert-base/replication_outcome.csv`, `hubert-base/replication_comparison.csv`, `hubert-base/replication_findings.csv` | `replication.compare_units`, `replication.outcome_table`, `replication.findings_table` | `notebooks/08_analysis.ipynb` |
+| EER per layer of HuBERT Base (`tab:hubert-layers`) | `hubert-base/cells_2x2.csv`, `hubert-base/selected_configs_eer_ci.csv` | `effects.cells_table`, `effects.selected_configs_eer_ci` | `notebooks/08_analysis.ipynb` |
+| Intervals of tau of both encoders (Table S1, `tab:bca`) | `rank_agreement.csv`, `hubert-base/rank_agreement.csv` | `ranking.rank_agreement_ci` | `notebooks/08_analysis.ipynb` |
+| Padding deviation of three encoders (`fig:padding`) | `padding_deviation_intervals.csv`, `padding_noise_floor_intervals.csv` of each encoder; `wavlm-large/padding_floor_predictions.csv` | `padding.deviation_intervals`, `padding.noise_floor`, `padding.floor_predictions` | `notebooks/06_padding_deviation.ipynb` |
+| Effects by layer of both encoders (`fig:hubert-layers`) | `effects_2x2.csv`, `hubert-base/effects_2x2.csv` | `effects.effects_ci` | `notebooks/08_analysis.ipynb` |
+| Voice activity detector (text) | `vad/effects_2x2.csv`, `vad/effects_vad_and_trim40.csv`, `vad/cells_2x2.csv`, `vad/per_attack_effect.csv`, `vad/fallback_counts.csv`, `vad/removed_amount.csv` | `vad.side_by_side`, `vad.summarise_removed` | `notebooks/10_vad_condition.ipynb` |
+
+In the journal version `tab:attack` is not printed (the figure remains),
+and `tab:bca`, `tab:effects-other` and `tab:effects-mean` are Tables S1 to
+S3 of Online Resource 1.
+
 ### Figures
 
 Every figure is drawn by `ssl_silence.plots` from the tables above, without
@@ -35,24 +55,54 @@ computing a metric, in the style of the published figure. `plots.save_figure`
 writes a 300 dpi PNG and a PDF and checks the palette; the figures drawn at
 the text width are also checked to be 13 cm wide with no font below 7 pt.
 
+`notebooks/09_paper_tables_and_figures.ipynb` draws every figure from the
+saved tables in English and in Turkish (`ssl_silence.paper.figures`; all
+texts are in `ssl_silence.labels`) and writes them to `figures/en/` and
+`figures/tr/` under the names of the column "File". It records the sha256
+of every table a figure reads (check table `figure_sources`) and checks
+that every value of the table that a figure shows is drawn (check table
+`figures`). The two silence and probe figures written by the earlier
+notebooks directly under `figures/` have the size of the published ones.
+
 | Figure | File | Function | Input table |
 |---|---|---|---|
-| `fig:ecdf` | `silence_ecdf` | `plots.silence_ecdf_figure` | the per-file measurement tables (`silence.silence_table`) |
-| `fig:padding` | `padding_deviation` | `plots.padding_deviation_figure` | `padding_deviation.csv` |
-| `fig:layers` | `layer_eer` | `plots.layer_eer_figure` | seed summary of `metrics_per_run.csv`, dev-selected layers |
-| `fig:cross` | `cells_2x2` | `plots.cells_figure` | `cells_2x2.csv` |
+| `fig:ecdf` | `ecdf_lead_40` | `plots.silence_ecdf_figure` | the per-file measurement tables (`silence.silence_table`) |
+| `fig:padding` | `padding_diff` | `plots.padding_deviation_figure` | `padding_deviation.csv` |
+| `fig:layers` | `layers` | `plots.layer_eer_figure` | seed summary of `metrics_per_run.csv`, dev-selected layers |
+| `fig:cross` | `cross_condition` | `plots.cells_figure` | `cells_2x2.csv` |
 | `fig:effects-layers` | `effects_by_layer` | `plots.effects_by_layer_figure` | `effects_2x2.csv` |
-| `fig:attack` | `per_attack_effect` | `plots.per_attack_figure` | `per_attack_effect.csv` |
-| `fig:probes` | `probe_r2` | `plots.probe_figure` | `probe_r2.csv` |
-| `fig:forest` | `effects_forest` | `plots.effects_forest_figure` | `effects_2x2.csv` |
+| `fig:attack` | `per_attack` | `plots.per_attack_figure` | `per_attack_effect.csv` |
+| `fig:probes` | `probes_r2` | `plots.probe_figure` | `probe_r2.csv` |
+| `fig:forest` | `bootstrap_forest` | `plots.effects_forest_figure` | `effects_2x2.csv` |
 
-The silence distribution and the probe figure keep the size of the published
-figures (wider than the text width; they are scaled when included). The
-pipeline figure is drawn in the manuscript source.
+The figures in the format of a journal are drawn by the same functions with
+a style (`plots.JOURNAL`: 174 mm or 84 mm wide, Arial, every text from 8 to
+12 pt, no transparency) and written as PDF and EPS with the fonts embedded:
+
+```bash
+python -m ssl_silence.paper.figures <root> figures_paper/journal
+```
+
+`<root>` is the folder with `tables/` and `measurements/`. The command
+prints the size, the smallest font and the font of every file; the folder
+`figures_paper/` is not committed. A style changes the size of a figure,
+the size of its texts and the font, and no value, colour, line style or
+marker; the figures of the default style are guarded pixel for pixel by
+`tests/test_figure_pixels.py`.
+
+As written by `notebooks/05_silence_measurements.ipynb` and
+`notebooks/07_probes.ipynb`, the silence distribution and the probe figure
+keep the size of the published figures (wider than the text width; they are
+scaled when included); the versions of
+`notebooks/09_paper_tables_and_figures.ipynb` are 13 cm wide. The pipeline
+figure is drawn in the manuscript source.
 
 The LaTeX bodies of the tables are written by `ssl_silence.paper.tables`.
 `pytest --manuscript <file.tex> --tables results` rebuilds every table and
-compares each number with the manuscript.
+compares each number with the manuscript. With
+`--online-resource <file.tex>` the manuscript is the article of the journal
+version (`tables.ARTICLE`) and the named file is Online Resource 1
+(`tables.ONLINE_RESOURCE`).
 
 ## In-text numbers
 

@@ -1,0 +1,31 @@
+{
+ "environment": {
+  "freetype": "2.14.3",
+  "matplotlib": "3.11.2",
+  "platform": "win32"
+ },
+ "pixels": {
+  "en/attack": "6abbcf5b79676abd8db64dd5d7edb9d2a755ac2fc123f3be10b2b1aecb30245b 511x283",
+  "en/ceiling": "bc83a827a9e5e73af075cdc55ce7982450b696118db51663a4e6d1addde0e439 511x275",
+  "en/cells": "3338b25f38987980b47f24f28c5fb40aef951ae50f0327e5bf57ef1f5451fd53 511x259",
+  "en/ecdf": "1e22ced34dcdf286d53be7f99a4f72b6582a16c9e29874bc7a2ccd041d4cb8ba 511x212",
+  "en/effects": "8305d5d9fb9d25ff3baae3b7b3fa5db95aec1cb07df39b4d5ec08083d624ca90 511x433",
+  "en/effects_encoders": "6ab4790d4dfd3317df667b9c8b3c4a102352087e3cc60fe6a8bd5882a29c20e3 511x413",
+  "en/forest": "d01aa0e62754850354b737bad2eff97b04372faa9a4f9878c6f2d552ad254326 511x610",
+  "en/layers": "e9ba131baf086fb1b5b9d7004e5419a59c4d42af330437cae47399fe8e96e7a7 511x291",
+  "en/padding": "ec131fc7e040b0e8e651844fb2b0d5b65f958f381d095c21a1f5d82828d70f84 511x314",
+  "en/padding_encoders": "7b878d1803ce49b1d39bd6ec2037e37dc2c275ca35da2d37ccc8562d882e0dc8 511x299",
+  "en/probes": "0a93a969c231c3da4b94ebdca5ab15d10832e9f81a8bc7b8ddad868d5fea365c 511x330",
+  "tr/attack": "2c85a2c5ce134ab675230e552a0d630730ea65cb0f2b430fbe5a279e4ca69dab 511x283",
+  "tr/ceiling": "4217e15e20cb573d45d33e0d198d800287c3b1af3410dd8007a09ce1e928ac67 511x275",
+  "tr/cells": "c611222fabcddcce3ca5b6f19a83dafcf73ca36cde303edd08e821d6b7dc57f0 511x259",
+  "tr/ecdf": "4196bb876dfb1a399655694115f3bcaf772ccf1feca8062222cafa3d29f4bbea 511x212",
+  "tr/effects": "2788893765ca999c814127a9495c1365d5f0291dbc9452cc75d2d1c6f75705ad 511x433",
+  "tr/effects_encoders": "24964f96b33fc250dca4fead4b65389617d4ac888fd12e44e8d004b5cf3391c3 511x413",
+  "tr/forest": "8d4289b10962dbe4119eefba49825558ddea135cd0b8af65f378ee8cbede942c 511x610",
+  "tr/layers": "f976e867ff3d086f463413e35aa3b7a4bafe5e46e595f7c654a5c6424c7bf0ab 511x291",
+  "tr/padding": "8c59dd282eee56b04dc22b28efa1904118d9d386d322e1c5ec978210b71b9a12 511x314",
+  "tr/padding_encoders": "692f3924d4ce405584fd1e9f77f580c1dd60ca926ba844ece22f38942cd34fcc 511x299",
+  "tr/probes": "84c1bd47e5aa585c8c81375ab0d4d7b61249a3cf5f50aa78d15580cee70b1637 511x330"
+ }
+}

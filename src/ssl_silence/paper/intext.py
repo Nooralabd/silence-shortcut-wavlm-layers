@@ -44,14 +44,32 @@ PADDING_BASELINE = "measurements/padding_only_baseline.csv"
 PADDING_BY_LABEL = "measurements/padding_by_label.csv"
 PADDED_VS_UNPADDED = "padded_vs_unpadded.csv"
 BY_DURATION_CI = "itw_by_duration_ci.csv"
+RANK_CEILING = "rank_noise_ceiling.csv"
+MULTIPLE = "multiple_comparisons_wavlm-base.csv"
+MULTIPLE_SUMMARY = "multiple_comparisons_summary_wavlm-base.csv"
+# Tables of the other conditions and encoders lie in a folder of their own.
+VAD_FALLBACK = "vad/" + T.FALLBACK
+VAD_PER_ATTACK = "vad/" + T.PER_ATTACK
+VAD_CLEAN_SCORES = "vad/clean_scores_check.csv"
+HUBERT_PADDING = "hubert-base/" + PADDING_DEVIATION
+HUBERT_RANK = "hubert-base/" + T.RANK
+HUBERT_RANK_LAYERS = "hubert-base/" + T.RANK_LAYERS
+HUBERT_SELECTED = "hubert-base/dev_selected.csv"
+REPLICATION = "hubert-base/replication_outcome.csv"
+LARGE_PADDING = "wavlm-large/" + PADDING_DEVIATION
+LARGE_PREDICTIONS = "wavlm-large/padding_floor_predictions.csv"
 SOURCES = (T.SILENCE_BASELINE, T.SEED_SUMMARY, T.SELECTED_CI, T.EFFECTS, T.RANK, T.RANK_LAYERS,
            T.CELLS, T.BY_DURATION, T.PER_ATTACK, T.THRESHOLDS, T.FALLBACK, T.TRIM_AMOUNT,
            T.PROBE_R2, SILENCE_SUMMARY, RESIDUAL_SUMMARY, RESIDUAL_BASELINE, RESIDUAL_SHARE,
            PADDING_DEVIATION, PADDING_BY_AMOUNT, PADDING_PER_FILE, PADDING_BASELINE,
-           PADDING_BY_LABEL, PADDED_VS_UNPADDED, BY_DURATION_CI)
+           PADDING_BY_LABEL, PADDED_VS_UNPADDED, BY_DURATION_CI, RANK_CEILING, MULTIPLE,
+           MULTIPLE_SUMMARY, VAD_FALLBACK, VAD_PER_ATTACK, VAD_CLEAN_SCORES, HUBERT_PADDING, HUBERT_RANK,
+           HUBERT_RANK_LAYERS, HUBERT_SELECTED, REPLICATION, LARGE_PADDING, LARGE_PREDICTIONS)
 NUMBER = r"\$?([-+]?\d+(?:\{,\}\d{3})*(?:\.\d+)?)\$?"
 ENCODER = "wavlm-base"
 SIX = dict(layer=[3, 4, 5])
+# The effects replicated in every configuration on the evaluation set: all but delta_test_t.
+EVAL_FIVE = [effect for effect in cfg.EFFECTS if effect != "delta_test_t"]
 ASV = ["train", "dev", "eval"]
 STRICT = ["trim20", "trim15"]
 
@@ -63,6 +81,12 @@ STATES = ("checked", "cited", "approximate", "structural", "unchecked")
 
 class SourceMissing(LookupError):
     """A table, or the rows an entry needs, are not among the saved tables."""
+
+
+def encoder_of(name: str) -> str:
+    """The encoder of a table: the folder of its name when that is an encoder, else ENCODER."""
+    folder = name.split("/")[0]
+    return folder if "/" in name and folder in cfg.encoders() else ENCODER
 
 
 class Tables:
@@ -78,7 +102,7 @@ class Tables:
         tables = cls(os.devnull)
         for name, table in frames.items():
             if "encoder" in table.columns:
-                table = table[table["encoder"] == ENCODER]
+                table = table[table["encoder"] == encoder_of(name)]
             tables._cache[name] = table
         return tables
 
@@ -89,7 +113,7 @@ class Tables:
                 raise SourceMissing(f"table {name}")
             table = pd.read_csv(path, float_precision="round_trip")
             if "encoder" in table.columns:
-                table = table[table["encoder"] == ENCODER]
+                table = table[table["encoder"] == encoder_of(name)]
             self._cache[name] = table
         return self._cache[name]
 
@@ -315,39 +339,138 @@ def _best_shares(t: Tables) -> list[Value]:
     return [(100 * min(shares), 0), (100 * max(shares), 0)]
 
 
+def scientific(value: float, digits: int) -> list[Value]:
+    """The mantissa and the exponent of ``value`` written as m x 10^e, the
+    mantissa rounded once to ``digits`` decimals."""
+    mantissa, exponent = f"{float(value):.{digits}e}".split("e")
+    return [(float(mantissa), digits), (int(exponent), 0)]
+
+
+def _row(t: Tables, name: str, columns: Sequence[str], digits: int = 2, **where) -> list[Value]:
+    """The values of several columns in exactly one row."""
+    return [(t.val(name, column, **where), digits) for column in columns]
+
+
+def _shared(t: Tables, name: str, columns: Sequence[str], digits: int = 2, **where) -> list[Value]:
+    """The values of several columns that all selected rows share."""
+    return [(_common(t.col(name, column, **where)), digits) for column in columns]
+
+
+CEILING = ("ceiling_median", "ceiling_low", "ceiling_high")
+TAU = ("kendall_tau", "tau_ci_low", "tau_ci_high", "kendall_p_exact")
+
+
+def _ceiling(t: Tables, column: str, **where) -> np.ndarray:
+    """A column of the noise ceiling of the rank agreement (40 dB)."""
+    return t.col(RANK_CEILING, column, condition="trim40", **where)
+
+
+def _significant_after_both(t: Tables) -> list[Value]:
+    """Layers 3 to 5, both test sets, 40 dB: the number of effects whose
+    speaker-level interval excludes zero, and how many of these are
+    significant after the Holm and after the Benjamini-Hochberg correction."""
+    rows = t.rows(MULTIPLE, condition="trim40", **SIX)
+    for column in ("spk_excludes_zero", "significant_holm", "significant_bh"):
+        if rows.empty or column not in rows.columns:
+            raise SourceMissing(f"{column} of {MULTIPLE}")
+    excludes = rows["spk_excludes_zero"].astype(bool)
+    both = excludes & rows["significant_holm"].astype(bool) & rows["significant_bh"].astype(bool)
+    return [(int(excludes.sum()), 0), (int(both.sum()), 0)]
+
+
+def _vad_attacks_as_at_40(t: Tables) -> list[Value]:
+    """The number of per-attack changes of the VAD condition, and how many
+    have the sign of the estimate and the significance (speaker-level
+    interval excluding zero or not) of the same attack, pooling and layer at
+    40 dB."""
+    keys, columns = ["pooling", "layer", "attack"], ["estimate", "spk_excludes_zero"]
+    vad, ref = t.rows(VAD_PER_ATTACK, condition="vad"), t.rows(T.PER_ATTACK, condition="trim40")
+    for name, rows in ((VAD_PER_ATTACK, vad), (T.PER_ATTACK, ref)):
+        if rows.empty or not set(columns) <= set(rows.columns):
+            raise SourceMissing(f"{columns} of {name}")
+    both = vad[keys + columns].merge(ref[keys + columns], on=keys, suffixes=("_vad", "_ref"))
+    if len(both) != len(vad):
+        raise SourceMissing(f"rows of {T.PER_ATTACK} for every row of {VAD_PER_ATTACK}")
+    same = ((np.sign(both["estimate_vad"]) == np.sign(both["estimate_ref"]))
+            & (both["spk_excludes_zero_vad"].astype(bool) == both["spk_excludes_zero_ref"].astype(bool)))
+    return [(len(both), 0), (int(same.sum()), 0)]
+
+
+def _vad_models() -> int:
+    """Models of one training condition in the VAD comparison: layers 3 to 5,
+    the pooling methods and the seeds."""
+    return len(SIX["layer"]) * len(T.POOLINGS) * len(cfg.SEEDS)
+
+
+def _replicated(t: Tables, **where) -> list[Value]:
+    """Over the selected rows of the replication outcome: the number of units
+    replicated with HuBERT Base and the number that fall under the rule."""
+    return [(t.col(REPLICATION, column, **where).sum(), 0) for column in ("n_replicated", "n_in_rule")]
+
+
+def _hubert_best(t: Tables, test_set: str, name: str) -> float:
+    """The best layer of HuBERT Base at 40 dB in the clean or the trimmed
+    ranking, shared by the pooling methods."""
+    return _common(t.col(HUBERT_RANK, f"best_layer_{name}", condition="trim40", test_set=test_set))
+
+
+def _hubert_share(t: Tables, test_set: str, pooling: str, name: str, layer: float) -> float:
+    """Per cent of the resamples in which ``layer`` is the best layer of HuBERT Base (40 dB)."""
+    if layer != layer:
+        raise SourceMissing(f"one best layer of {HUBERT_RANK} on {test_set}")
+    return 100 * t.val(HUBERT_RANK_LAYERS, f"p_best_{name}", condition="trim40", test_set=test_set,
+                       pooling=pooling, layer=int(layer))
+
+
+def _hubert_best_eval(t: Tables) -> list[Value]:
+    """Evaluation set, 40 dB: the best clean layer and its share of the
+    resamples (statistics, mean pooling), the best trimmed layer and its
+    share, then the EER of layer 5 and of the best trimmed layer in the
+    trimmed cell (statistics pooling)."""
+    clean, trimmed = _hubert_best(t, "eval", "clean"), _hubert_best(t, "eval", "trimmed")
+    out = []
+    for name, layer in (("clean", clean), ("trimmed", trimmed)):
+        out += [(layer, 0)] + [(_hubert_share(t, "eval", p, name, layer), 0) for p in T.POOLINGS]
+    return out + [(t.val(HUBERT_RANK_LAYERS, "eer_trimmed", condition="trim40", test_set="eval",
+                         pooling="stats", layer=int(k)), 2) for k in (5, trimmed)]
+
+
+def _hubert_best_itw(t: Tables) -> list[Value]:
+    """In-the-Wild, 40 dB: the best layer of both rankings, then the smallest
+    and the largest share of the resamples in which it is best, over the two
+    rankings, with statistics and with mean pooling."""
+    layer = _common([_hubert_best(t, "itw", name) for name in ("clean", "trimmed")])
+    return [(layer, 0)] + [v for p in T.POOLINGS for v in span(
+        [_hubert_share(t, "itw", p, name, layer) for name in ("clean", "trimmed")], 0)]
+
+
 E = Entry
 ENTRIES: tuple[Entry, ...] = (
     # Abstract ---------------------------------------------------------------------------------
     E("abstract_tau", "abstract",
-      r"(Kendall's $\tau$ of {} in domain, {}--{} on In-the-Wild)",
+      r"(Kendall's $\tau$ of {}, below a noise ceiling of {}--{})",
       lambda t: [(t.col(T.RANK, "kendall_tau", condition="trim40", test_set="eval").max(), 2)]
-      + span(t.col(T.RANK, "kendall_tau", condition="trim40", test_set="itw"), 2)),
+      + span(_ceiling(t, "ceiling_median", test_set="eval"), 2)),
     E("abstract_delta_test", "abstract",
-      r"rises by {}--{} percentage points at every layer",
+      r"rises by {}--{} percentage points when only its test audio is trimmed",
       lambda t: span(_effect(t, "delta_test", "eval"), 1)),
 
     # 1 Introduction (the contributions repeat results of Section 4) ------------------------------
     E("intro_tau", "1",
-      r"rankings is {} on the ASVspoof 2019 LA evaluation set and {}--{} on In-the-Wild, and it "
-      r"decreases at the stricter thresholds of 20 and 15~dB ({}--{} on the evaluation set and "
-      r"{}--{} on In-the-Wild)",
+      r"rankings is {} on the ASVspoof 2019 LA evaluation set, below a noise ceiling of {}--{}, "
+      r"and {}--{} on In-the-Wild",
       lambda t: [(t.col(T.RANK, "kendall_tau", condition="trim40", test_set="eval").max(), 2)]
-      + span(t.col(T.RANK, "kendall_tau", condition="trim40", test_set="itw"), 2)
-      + span(t.col(T.RANK, "kendall_tau", condition=STRICT, test_set="eval"), 2)
-      + span(t.col(T.RANK, "kendall_tau", condition=STRICT, test_set="itw"), 2)),
+      + span(_ceiling(t, "ceiling_median", test_set="eval"), 2)
+      + span(t.col(T.RANK, "kendall_tau", condition="trim40", test_set="itw"), 2)),
     # "does not change": the best layer of the clean and of the trimmed ranking, both poolings.
     E("intro_best_layer", "1", r"(layer~{} on the evaluation set, layer~{} on In-the-Wild)",
       lambda t: [(_best_layers(t, s, [("trim40", "stats"), ("trim40", "mean")],
                                ("best_layer_clean", "best_layer_trimmed")), 0)
                  for s in ("eval", "itw")]),
     E("intro_best_layer_strict", "1",
-      r"the best layer on the evaluation set becomes layer~{} (with statistics pooling at 20~dB, "
-      r"layers 5 and 6 are nearly equal, {}\% and {}\%), while layer~{} remains best on In-the-Wild",
+      r"the best layer on the evaluation set moves to layer~{} in three of the four configurations",
       lambda t: [(_best_layers(t, "eval", [("trim15", "stats"), ("trim15", "mean"),
-                                           ("trim20", "mean")]), 0)]
-      + [(_matched(t, "eval_eer_mean", condition="trim20", pooling="stats", layer=k)[0], 2)
-         for k in (5, 6)]
-      + [(_best_layers(t, "itw", [(c, p) for c in STRICT for p in T.POOLINGS]), 0)]),
+                                           ("trim20", "mean")]), 0)]),
     E("intro_delta_test", "1",
       r"rises by {}--{} percentage points when only the test audio is trimmed, with an interval "
       r"excluding zero at every layer (40~dB). For layers 3--5, the increase is {}--{} points at "
@@ -356,6 +479,18 @@ ENTRIES: tuple[Entry, ...] = (
       + span(_effect(t, "delta_test", "eval", condition=STRICT, **SIX), 1)),
     E("intro_attack_a10", "1", r"an increase of {}--{} percentage points of EER for A10",
       lambda t: span(_attack(t, ["A10"]), 1)),
+    E("intro_multiple", "1",
+      r"Of the {} effects at layers 3--5 whose interval excludes zero at 40~dB, {} remain significant",
+      _significant_after_both),
+    E("intro_large_layers", "1", r"numerical noise floor at all {} layers, as predicted",
+      lambda t: [(cfg.encoder("wavlm-large")["n_layers"], 0)], kind="config"),
+    E("intro_replication", "1",
+      r"{} of the {} units that fall under the replication rule were replicated with HuBERT Base, "
+      r"including all {} units",
+      lambda t: _replicated(t) + [(_common([v for v, _ in _replicated(
+          t, finding="effect", condition="trim40", test_set="eval", quantity=EVAL_FIVE)]), 0)]),
+    E("intro_replication_itw", "1", r"replicated only partly ({} of {} units at 40~dB). Replacing",
+      lambda t: _replicated(t, finding="effect", condition="trim40", test_set="itw")),
 
     # 3.1 Data ----------------------------------------------------------------------------------------
     E("data_speakers", "3.1",
@@ -401,17 +536,38 @@ ENTRIES: tuple[Entry, ...] = (
       r"it applies to {}--{}\% of the files of either class",
       lambda t: span(_fallback(t, "pct_fallback", condition=STRICT, split=ASV, label=["0", "1"]), 2)),
 
-    # 3.6 Statistical analysis (the intervals of the rank agreement) ----------------------------------
-    E("statistics_tau_below", "3.6", r"{}--{}\% of the resamples give a smaller $\tau$",
+    E("vad_sampling_rate", "3.2", r"to the {}~kHz waveform before peak normalization",
+      lambda t: [(cfg.SAMPLE_RATE / 1000, 0)], kind="config"),
+    E("vad_frames", "3.2", r"with {}~ms frames ({} samples) and aggressiveness level {}",
+      lambda t: [(cfg.vad_rule("vad")["frame_ms"], 0),
+                 (cfg.vad_rule("vad")["frame_ms"] * cfg.SAMPLE_RATE / 1000, 0),
+                 (cfg.vad_rule("vad")["aggressiveness"], 0)], kind="config"),
+    E("vad_run", "3.2", r"consecutive speech frames ({}~ms)",
+      lambda t: [(cfg.vad_rule("vad")["run_frames"] * cfg.vad_rule("vad")["frame_ms"], 0)],
+      kind="config"),
+    E("vad_fallback", "3.2",
+      r"This applied to {} training, {} development, {} evaluation, and {} In-the-Wild files, that "
+      r"is, to at most {}\% of the ASVspoof 2019 LA files, and to {}\% of the bonafide and {}\% of "
+      r"the spoofed In-the-Wild files",
+      lambda t: [(t.val(VAD_FALLBACK, "n_fallback", split=s, label="all"), 0) for s in cfg.SPLITS]
+      + [(t.col(VAD_FALLBACK, "pct_fallback", split=ASV, label="all").max(), 2)]
+      + [(t.val(VAD_FALLBACK, "pct_fallback", split="itw", label=label), 2) for label in ("0", "1")]),
+    E("vad_models", "3.2",
+      r"five seeds: {} models trained on VAD-trimmed features and scored on VAD-trimmed and clean "
+      r"audio, and {} models trained on clean features",
+      lambda t: [(_vad_models(), 0), (_vad_models(), 0)], kind="config"),
+
+    # 3.8 Statistical analysis (the intervals of the rank agreement) ----------------------------------
+    E("statistics_tau_below", "3.8", r"{}--{}\% of the resamples give a smaller $\tau$",
       lambda t: span(_share_below(t, condition="trim40"), 0)),
-    E("statistics_bca_z0", "3.6", r"ranges from {} to {} over the twelve configurations",
+    E("statistics_bca_z0", "3.8", r"ranges from {} to {} over the twelve configurations",
       lambda t: span(t.col(T.RANK, "z0_tau"), 2)),
-    E("statistics_tau_ties", "3.6", r"{}--{}\% of the resamples equal the observed $\tau$",
+    E("statistics_tau_ties", "3.8", r"{}--{}\% of the resamples equal the observed $\tau$",
       lambda t: span(100 * t.col(T.RANK, "tie_share_tau"), 0)),
     # The smallest level over the four configurations of 40 dB. The phrase
     # states a lower bound ("at or above"), so the level is cut off after one
     # decimal instead of rounded (decided by the first author, 2026-11-21).
-    E("statistics_bca_upper_level", "3.6", r"at or above the {}th percentile of the resamples",
+    E("statistics_bca_upper_level", "3.8", r"at or above the {}th percentile of the resamples",
       lambda t: [lower_bound(_bca_upper_level(t, condition="trim40").min(), 1)]),
 
     # 4.1 Silence as a cue in the data ----------------------------------------------------------------
@@ -456,6 +612,26 @@ ENTRIES: tuple[Entry, ...] = (
       r"it is about {} for less than 1~s of padding and about {} for more than 3~s",
       lambda t: [(t.val(PADDING_BY_AMOUNT, "mean_rel_L4", condition="trim40", sample="random",
                         comparison="no_mask", pad_bin=b), 2) for b in ("<1 s", ">3 s")]),
+    E("padding_large_layers", "4.2", r"Large, at all {} of its layers",
+      lambda t: [(cfg.encoder("wavlm-large")["n_layers"], 0)], kind="config"),
+    E("padding_hubert_layer4", "4.2",
+      r"the deviation without and with an attention mask is {} and {} on clean audio and {} and "
+      r"{} on trimmed audio",
+      lambda t: [(t.val(HUBERT_PADDING, "rel_mean_diff", condition=c, sample="random",
+                        comparison=m, statistic="mean", layer=4), 2)
+                 for c in ("clean", "trim40") for m in ("no_mask", "mask")]),
+    E("padding_large_layer4", "4.2",
+      r"on clean audio is {} without a mask but falls to ${}\times10^{{}}$",
+      lambda t: [(t.val(LARGE_PADDING, "rel_mean_diff", condition="clean", sample="random",
+                        comparison="no_mask", statistic="mean", layer=4), 2)]
+      + scientific(t.val(LARGE_PADDING, "rel_mean_diff", condition="clean", sample="random",
+                         comparison="mask", statistic="mean", layer=4), 1)),
+    # The two predictions hold in the same number of cells (layer and condition).
+    E("padding_large_predictions", "4.2",
+      r"Both predictions held at all {} layers in both conditions ({} of {} cells each)",
+      lambda t: [(np.unique(t.col(LARGE_PREDICTIONS, "layer")).size, 0),
+                 (_common([t.col(LARGE_PREDICTIONS, c).sum() for c in ("a_holds", "b_holds")]), 0),
+                 (t.col(LARGE_PREDICTIONS, "layer").size, 0)]),
 
     # 4.3 Layer-wise results and the 2x2 design -------------------------------------------------------------
     E("layer1_matched", "4.3", r"layer~1: {}\% clean against {}\% trimmed",
@@ -509,6 +685,14 @@ ENTRIES: tuple[Entry, ...] = (
       r"the cells are $E(\mathrm{C},\mathrm{C})={}\%$, $E(\mathrm{C},\mathrm{T})={}\%$, "
       r"$E(\mathrm{T},\mathrm{C})={}\%$, and $E(\mathrm{T},\mathrm{T})={}\%$",
       lambda t: _cells(t, "itw", "stats", 4)),
+    E("multiple_delta_test_t", "4.3",
+      r"significant in {} of the 24 configurations with the unadjusted interval, in {} after the "
+      r"Holm and in {} after the Benjamini--Hochberg correction",
+      lambda t: _row(t, MULTIPLE_SUMMARY, ("n_interval_excludes_zero", "n_holm", "n_bh"), 0,
+                     condition="trim40", test_set="eval", effect="delta_test_t")),
+    E("multiple_six", "4.3",
+      r"Of the {} effects at layers 3--5 whose interval excludes zero, {} remain significant",
+      _significant_after_both),
 
     # 4.4 Preservation of the layer ranking ------------------------------------------------------------------
     E("tau_text", "4.4", r"($\tau = {}$). On In-the-Wild, $\tau$ is {}--{}, but its intervals are wide",
@@ -519,6 +703,33 @@ ENTRIES: tuple[Entry, ...] = (
     E("first_layers", "4.4",
       r"({} and {} points) and fall from ranks {} and {} to ranks {} and {}", _rank_detail),
     E("late_layers_ratio", "4.4", r"($\times${}--{}) and keep their relative order", _ratio_span),
+    E("ceiling_observed", "4.4", r"the agreement of {} on the evaluation set reflects",
+      lambda t: [(_common(_ceiling(t, "observed_tau", test_set="eval")), 2)]),
+    E("ceiling_eval", "4.4",
+      r"evaluation set is {} [{}, {}] with statistics pooling and {} [{}, {}] with mean pooling, "
+      r"whereas",
+      lambda t: [v for p in T.POOLINGS
+                 for v in _row(t, RANK_CEILING, CEILING, condition="trim40", test_set="eval", pooling=p)]),
+    E("ceiling_cross_eval", "4.4",
+      r"the same splits is {} with both pooling methods ([{}, {}] and [{}, {}])",
+      lambda t: [(_common(_ceiling(t, "cross_median", test_set="eval")), 2)]
+      + [v for p in T.POOLINGS for v in _row(t, RANK_CEILING, ("cross_low", "cross_high"),
+                                             condition="trim40", test_set="eval", pooling=p)]),
+    E("ceiling_splits", "4.4",
+      r"In none of the {} splits is the ceiling equal to or below the {} obtained with all files",
+      lambda t: [(_common(_ceiling(t, "n_splits", test_set="eval")), 0),
+                 (_common(_ceiling(t, "observed_tau", test_set="eval")), 2)]),
+    # "In none": the share of the splits with a ceiling at or below the observed tau is zero.
+    E("ceiling_never_below", "4.4", r"splits is the ceiling equal to or below the",
+      lambda t: [(_ceiling(t, "share_ceiling_at_or_below_observed", test_set="eval").max(), 4)],
+      kind="statement", expected=(0,)),
+    # The lower limit with statistics pooling is negative; the manuscript writes its sign as "$-$".
+    E("ceiling_itw", "4.4", r"(median {} [$-${}, {}] and {} [{}, {}])",
+      lambda t: [(sign * t.val(RANK_CEILING, c, condition="trim40", test_set="itw", pooling=p), 2)
+                 for p in T.POOLINGS
+                 for c, sign in zip(CEILING, (1, -1 if p == "stats" else 1, 1))]),
+    E("ceiling_cross_itw", "4.4", r"(median {} with both pooling methods) cannot",
+      lambda t: [(_common(_ceiling(t, "cross_median", test_set="itw")), 2)]),
 
     # 4.5 In-the-Wild by original duration -----------------------------------------------------------------------
     E("duration_counts", "4.5", r"({}) and files longer than 4~s ({})",
@@ -645,17 +856,25 @@ ENTRIES: tuple[Entry, ...] = (
       r"with an increase of {}--{} points at 20~dB and {}--{} points at 15~dB",
       lambda t: [v for c in STRICT for v in span(_attack(t, ["A10"], condition=c), 1)]),
 
-    # 4.8 What the layers encode -----------------------------------------------------------------------------------------
-    E("probe_sample", "4.8",
+    # 4.8 Trimming with voice activity detection --------------------------------------------------------------------------
+    E("vad_attacks", "4.8",
+      r"Of the {} per-attack changes, {} have the same sign and significance as at 40~dB",
+      _vad_attacks_as_at_40),
+    E("vad_clean_scores", "4.8", r"equal those of the existing models ({} of {} score sets)",
+      lambda t: [((t.rows(VAD_CLEAN_SCORES)["exactly_zero"].astype(str) == "True").sum(), 0),
+                 (len(t.rows(VAD_CLEAN_SCORES)), 0)]),
+
+    # 4.9 What the layers encode -----------------------------------------------------------------------------------------
+    E("probe_sample", "4.9",
       r"features ({} dimensions) of each layer, using {} training files from {} speakers",
       lambda t: [(cfg.encoder(ENCODER)["hidden_size"], 0),
                  (t.col(T.PROBE_R2, "n_files", condition="clean", target="pad").max(), 0),
                  (t.col(T.PROBE_R2, "n_groups", condition="clean", target="pad").max(), 0)]),
-    E("probe_lead", "4.8", r"($R^2 \approx {}$)",
+    E("probe_lead", "4.9", r"($R^2 \approx {}$)",
       lambda t: [(np.median(t.col(T.PROBE_R2, "r2_mean", condition="clean", cv="speaker",
                                   control="real", target="win_lead_40")), 2)],
       note="the median over the 12 layers"),
-    E("probe_length", "4.8",
+    E("probe_length", "4.9",
       r"with $R^2$ between {} and {} on clean audio and at least {} on trimmed audio",
       lambda t: span(t.col(T.PROBE_R2, "r2_mean", condition="clean", cv="speaker", control="real",
                            target="length_in_window"), 2)
@@ -663,6 +882,58 @@ ENTRIES: tuple[Entry, ...] = (
       # (decided by the first author, 2026-11-22).
       + [lower_bound(t.col(T.PROBE_R2, "r2_mean", condition="trim40", cv="speaker",
                            control="real", target="length_in_window").min(), 2)]),
+
+    # 4.10 Replication with HuBERT Base ---------------------------------------------------------------------------------------
+    E("replication_total", "4.10",
+      r"Of the {} units that fall under the replication rule, {} were replicated",
+      lambda t: _replicated(t)[::-1]),
+    E("replication_eval_five", "4.10", r"in all 24 configurations ({} of {} units)",
+      lambda t: _replicated(t, finding="effect", condition="trim40", test_set="eval",
+                            quantity=EVAL_FIVE)),
+    E("replication_eval_test_t", "4.10", r"was replicated in {} of {} units, and in one unit",
+      lambda t: _replicated(t, finding="effect", condition="trim40", test_set="eval",
+                            quantity="delta_test_t")),
+    # "All": as many units replicated as fall under the rule.
+    E("replication_tau", "4.10", r"All {} units on Kendall's $\tau$ were replicated",
+      lambda t: [(_common([v for v, _ in _replicated(t, finding="rank_agreement")]), 0)]),
+    E("replication_tau_p", "4.10",
+      r"the evaluation set ($p = {}$) or on In-the-Wild with mean pooling ($p = {}$)",
+      lambda t: _shared(t, HUBERT_RANK, TAU[3:], condition="trim40", test_set="eval")
+      + _row(t, HUBERT_RANK, TAU[3:], condition="trim40", test_set="itw", pooling="mean")),
+    E("replication_itw", "4.10", r"replicated only partly ({} of {} units at 40~dB): the decrease",
+      lambda t: _replicated(t, finding="effect", condition="trim40", test_set="itw")),
+    E("replication_itw_effects", "4.10",
+      r"is trimmed in {} of {} units, the negative interaction in {} of {} (one with the opposite "
+      r"sign), and the decrease when both training and test audio are trimmed in {} of {}.",
+      lambda t: [v for q in ("delta_test_t", "interaction", "delta_total")
+                 for v in _replicated(t, finding="effect", condition="trim40", test_set="itw",
+                                      quantity=q)]),
+    E("replication_duration", "4.10", r"replicated least ({} of {} units)",
+      lambda t: _replicated(t, finding="duration")),
+    E("replication_attacks", "4.10",
+      r"replicated in {} of {} units at 40~dB and in {} of {} at 20 and 15~dB",
+      lambda t: _replicated(t, finding="per_attack", condition="trim40")
+      + _replicated(t, finding="per_attack", condition=STRICT)),
+    E("hubert_selected_eer", "4.10",
+      r"these give {}\% and {}\% EER on the evaluation set and {}\% and {}\% on In-the-Wild",
+      lambda t: [(t.val(HUBERT_SELECTED, f"{s}_eer_mean", condition=c, test_condition=c,
+                        pooling="stats"), 2) for s in ("eval", "itw") for c in ("clean", "trim40")]),
+    E("hubert_tau_eval", "4.10",
+      r"Kendall's $\tau$ is {} [{}, {}] with both pooling methods (exact $p = {}$)",
+      lambda t: _shared(t, HUBERT_RANK, TAU, condition="trim40", test_set="eval")),
+    E("hubert_best_eval", "4.10",
+      r"moves from layer~{} (in {}\% and {}\% of the resamples with statistics and mean pooling) "
+      r"to layer~{} ({}\% and {}\%), with layer~5 nearly equal ({}\% against {}\% with statistics "
+      r"pooling)", _hubert_best_eval),
+    E("hubert_tau_itw", "4.10",
+      r"$\tau$ is {} [{}, {}] with statistics pooling (exact $p = {}$) and {} [{}, {}] with mean "
+      r"pooling (exact $p = {}$)",
+      lambda t: [(t.val(HUBERT_RANK, c, condition="trim40", test_set="itw", pooling=p),
+                  4 if (p, c) == ("stats", "kendall_p_exact") else 2)
+                 for p in T.POOLINGS for c in TAU]),
+    E("hubert_best_itw", "4.10",
+      r"the best layer is layer~{} in both conditions (in {}--{}\% of the resamples with statistics "
+      r"and {}--{}\% with mean pooling)", _hubert_best_itw),
 
     # 5 Discussion ---------------------------------------------------------------------------------------------------------
     E("discussion_silence_only", "5.1", r"silence features alone give {}\% EER at 30~dB",
@@ -680,6 +951,8 @@ ENTRIES: tuple[Entry, ...] = (
       lambda t: _ratio_span(t, layers=(3, 4, 5))),
     E("discussion_factor_clean_test", "5.2", r"by a factor of {}--{} when it is clean",
       lambda t: _ratio_span(t, layers=(3, 4, 5), cell="tc")),
+    E("implications_speakers", "5.4", r"on In-the-Wild, with {} speakers per class",
+      lambda t: [(t.col(T.SELECTED_CI, "n_speakers_bonafide", test_set="itw").max(), 0)]),
     E("limitations_speakers", "5.5", r"In-the-Wild contains {} speakers per class",
       lambda t: [(t.col(T.SELECTED_CI, "n_speakers_bonafide", test_set="itw").max(), 0)]),
     E("discussion_itw_eer", "5.3", r"between {}\% and {}\%. For frozen encoders",
@@ -701,6 +974,8 @@ ENTRIES: tuple[Entry, ...] = (
     E("cited_serrano", "5.3", r"reported {}\% for layer~4 of WavLM Base", kind="cited"),
     E("cited_beheshti", "5.3", r"reached {}\% with four selected layers", kind="cited"),
     E("cited_pascu", "5.3", r"reached {}\% with frozen wav2vec2", kind="cited"),
+    E("cited_zhang_frames", "3.2", r"used the WebRTC detector with {}~ms frames", kind="cited"),
+    E("cited_an_parameters", "5.2", r"a student network with {}~M parameters", kind="cited"),
 )
 
 
@@ -824,7 +1099,7 @@ def compare_quiet(quiet: pd.DataFrame, stated: Mapping[str, object] = STATED_QUI
 
 # The probes ------------------------------------------------------------------------------------------
 
-# Entries of Section 4.8, compared by notebooks/07_probes.ipynb (gate A6) with
+# Entries of Section 4.9, compared by notebooks/07_probes.ipynb (gate A6) with
 # the numbers the manuscript prints (source of 2026-11-21): "({} dimensions)
 # of each layer, using {} training files from {} speakers", "$R^2 \approx
 # 0.74$" and "between 0.90 and 0.96 on clean audio and at least 0.88 on
@@ -935,6 +1210,10 @@ STRUCTURAL = (
     r"librosa~[\d.]+", r"10\^\{-8\}", r"10\^\{-3\}", r"10\^\{-5\}", r"\\log\(1\+x\)", r"R\^2",
     r"\\url\{[^}]*\}", r"\\setcounter\{[^}]*\}\{[^}]*\}",
     r"dev-selected \(3 and 5\) and reference \(4\)",
+    # The version of a named tool with its maker in brackets, as in a declaration: "Name 1.2 (Maker)".
+    r"\b(?:[A-Z][A-Za-z]+ ){1,3}\d+\.\d+ \([A-Z][A-Za-z]+\)",
+    r"webrtcvad-wheels [\d.]+post\d+", r"\b16-bit\b", r"Online Resource~\d+",
+    r"\barXiv:\d{4}\.\d{4,5}\b",
 )
 
 

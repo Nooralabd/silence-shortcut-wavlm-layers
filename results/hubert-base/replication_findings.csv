@@ -1,0 +1,27 @@
+finding_id,type,n_units,n_in_rule,n_replicated,both_exclude_same_sign,both_exclude_opposite_sign,reference_only,replica_only,neither
+F1,effect,24,24,24,24,0,0,0,0
+F2,effect,24,24,24,24,0,0,0,0
+F3,effect,24,12,7,7,1,4,6,6
+F4,effect,24,24,24,24,0,0,0,0
+F5,effect,24,24,24,24,0,0,0,0
+F6,effect,24,24,24,24,0,0,0,0
+F7,absence finding,24,3,,1,0,2,1,20
+F8,effect,24,11,8,8,0,3,8,5
+F9,effect,24,12,6,6,1,5,4,8
+F10,effect,24,17,13,13,0,4,4,3
+F11,effect,24,6,4,4,0,2,10,8
+F12,effect,24,9,5,5,0,4,8,7
+F13,effect,4,4,4,4,0,0,0,0
+F15,effect,36,16,5,5,0,11,3,17
+F16,absence finding,6,0,,0,0,0,0,6
+F17,effect,30,8,3,3,0,5,0,22
+F18,effect,78,71,66,66,0,5,3,4
+F19,effect,12,12,12,12,0,0,0,0
+F20,effect,48,48,48,48,0,0,0,0
+F21,effect,12,12,12,12,0,0,0,0
+F22,effect,12,12,11,11,0,1,0,0
+F23,effect,12,3,3,3,0,0,8,1
+F24,effect,16,12,12,12,0,0,0,4
+F26,effect,156,156,155,155,0,1,0,0
+remaining units at 20 and 15 dB,effect,120,64,43,43,0,21,17,39
+all units,,830,608,538,538,2,68,72,150

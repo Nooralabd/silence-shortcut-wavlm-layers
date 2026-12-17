@@ -1,0 +1,13 @@
+encoder,condition,test_set,effect,n_family,n_interval_excludes_zero,n_unadjusted,n_holm,n_bh,interval_but_not_unadjusted,interval_but_not_holm,interval_but_not_bh
+wavlm-base,trim40,eval,delta_test,24,24,24,24,24,,,
+wavlm-base,trim40,eval,delta_train,24,24,24,24,24,,,
+wavlm-base,trim40,eval,delta_total,24,24,24,24,24,,,
+wavlm-base,trim40,eval,delta_train_c,24,24,24,24,24,,,
+wavlm-base,trim40,eval,delta_test_t,24,12,12,8,10,,mean/L4 mean/L8 mean/L10 stats/L4,mean/L4 mean/L8
+wavlm-base,trim40,eval,interaction,24,24,24,24,24,,,
+wavlm-base,trim40,itw,delta_test,24,3,1,0,0,stats/L6 stats/L8,stats/L6 stats/L8 stats/L9,stats/L6 stats/L8 stats/L9
+wavlm-base,trim40,itw,delta_train,24,9,10,5,7,,mean/L5 mean/L7 stats/L5 stats/L8,mean/L7 stats/L5
+wavlm-base,trim40,itw,delta_total,24,11,12,6,7,,mean/L7 stats/L3 stats/L7 stats/L8 stats/L9,stats/L3 stats/L7 stats/L8 stats/L9
+wavlm-base,trim40,itw,delta_train_c,24,6,6,4,5,,stats/L8 stats/L9,stats/L9
+wavlm-base,trim40,itw,delta_test_t,24,17,17,14,15,mean/L12,mean/L9 mean/L12 stats/L12,mean/L9 mean/L12
+wavlm-base,trim40,itw,interaction,24,12,13,6,10,,mean/L1 mean/L2 mean/L7 mean/L9 stats/L9 stats/L12,mean/L9 stats/L12

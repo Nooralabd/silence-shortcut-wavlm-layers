@@ -36,6 +36,13 @@ THRESHOLDS = "threshold_summary.csv"
 FALLBACK = "fallback_counts.csv"
 TRIM_AMOUNT = "measurements/trim_amount.csv"
 PROBE_R2 = "probe_r2.csv"
+MULTIPLE = "multiple_comparisons_summary_wavlm-base.csv"
+CEILING = "rank_noise_ceiling.csv"
+HUBERT = "hubert-base"
+HUBERT_OUTCOME = f"{HUBERT}/replication_outcome.csv"
+HUBERT_CELLS = f"{HUBERT}/cells_2x2.csv"
+HUBERT_SELECTED = f"{HUBERT}/selected_configs_eer_ci.csv"
+HUBERT_RANK = f"{HUBERT}/rank_agreement.csv"
 
 BASE = "clean"
 MAIN = "trim40"
@@ -63,6 +70,24 @@ PROBE_TARGETS = (("f0_mean_hz", "Mean F0"), ("hnr_mean_db", "Mean HNR"),
                  ("tilt_db_per_khz", "Spectral tilt"), ("win_lead_40", "Leading silence"),
                  ("length_in_window", "Length in the 4~s window"))
 PROBE_LAYERS = (1, 4, 8, 12)
+EFFECT_LABELS = (("delta_test", r"$\Delta_{\mathrm{test}}$"), ("delta_train", r"$\Delta_{\mathrm{train}}$"),
+                 ("delta_total", r"$\Delta_{\mathrm{total}}$"),
+                 ("delta_train_c", r"$\Delta_{\mathrm{train}}^{\mathrm{C}}$"),
+                 ("delta_test_t", r"$\Delta_{\mathrm{test}}^{\mathrm{T}}$"), ("interaction", "$I$"))
+STRICT = ("trim20", "trim15")
+REPLICATION_GROUPS = (       # label, findings, conditions, test set (None: every test set)
+    ("Effects, eval, 40~dB", ("effect",), (MAIN,), "eval"),
+    ("Effects, ITW, 40~dB", ("effect",), (MAIN,), "itw"),
+    ("Effects, eval, 20/15~dB", ("effect",), STRICT, "eval"),
+    ("Effects, ITW, 20/15~dB", ("effect",), STRICT, "itw"),
+    (r"Kendall's $\tau$, eval, 40~dB", ("rank_agreement",), (MAIN,), "eval"),
+    (r"Kendall's $\tau$, ITW, 40~dB", ("rank_agreement",), (MAIN,), "itw"),
+    (r"Kendall's $\tau$, eval, 20/15~dB", ("rank_agreement",), STRICT, "eval"),
+    (r"Kendall's $\tau$, ITW, 20/15~dB", ("rank_agreement",), STRICT, "itw"),
+    ("Per attack, 40~dB", ("per_attack",), (MAIN,), None),
+    ("Per attack, 20/15~dB", ("per_attack",), STRICT, None),
+    ("ITW duration split, 40~dB", ("duration",), (MAIN,), None),
+)
 
 Tables = Mapping[str, pd.DataFrame]
 
@@ -450,11 +475,12 @@ def probes(tables: Tables, encoder: str = "wavlm-base"):
     return ["Target"] + [f"L{layer}" for layer in PROBE_LAYERS], rows
 
 
-def bca(tables: Tables, encoder: str = "wavlm-base"):
+def bca(tables: Tables, encoder: str = "wavlm-base", source: str = RANK,
+        conditions: Sequence[str] = THRESHOLD_CONDITIONS, p_digits: int = 3):
     """tab:bca: percentile and BCa intervals of tau at the three thresholds."""
-    table = of_encoder(tables[RANK], encoder)
+    table = of_encoder(tables[source], encoder)
     rows = []
-    for condition in THRESHOLD_CONDITIONS:
+    for condition in conditions:
         for test_set, label in TEST_SETS:
             for pooling in POOLINGS:
                 r = one(table, condition=condition, test_set=test_set, pooling=pooling)
@@ -466,9 +492,88 @@ def bca(tables: Tables, encoder: str = "wavlm-base"):
                              interval(r["tau_bca_low"], r["tau_bca_high"], 2),
                              num(r["z0_tau"], 2), num(r["a_tau"], 3),
                              f"{num(r['tie_share_tau'], 0, scale=100)}\\%",
-                             num(r["kendall_p_exact"], 3, fmt="pvalue")])
+                             num(r["kendall_p_exact"], p_digits, fmt="pvalue")
+                             if p_digits == 3 or 0 < float(r["kendall_p_exact"]) < 0.001
+                             else num(r["kendall_p_exact"], p_digits)])
     return (["Threshold", "Set", "Pooling", r"$\tau$", "Percentile", "BCa", "$z_0$", "$a$", "Ties",
              "$p$"], group_labels(rows))
+
+
+def bca_encoders(tables: Tables, encoder: str = "wavlm-base"):
+    """Table S1: tab:bca for WavLM Base, then HuBERT Base at 40 dB (p to two decimals)."""
+    header, rows = bca(tables, encoder)
+    _, replica = bca(tables, HUBERT, source=HUBERT_RANK, conditions=(MAIN,), p_digits=2)
+    return header, rows + replica
+
+
+def effects_mean_by_set(tables: Tables, encoder: str = "wavlm-base"):
+    """Table S3: tab:effects-mean with the test set on a row of its own."""
+    header, rows = effects_for_pooling(tables, encoder, "mean")
+    return header[1:], [row[1:] for row in rows]
+
+
+def multiple(tables: Tables, encoder: str = "wavlm-base"):
+    """tab:multiple: configurations at 40 dB that are significant, per effect and test set."""
+    table = of_encoder(tables[MULTIPLE], encoder)
+    table = table[table["condition"] == MAIN]
+    rows = []
+    for effect, label in EFFECT_LABELS:
+        row = [label]
+        for test_set, _ in TEST_SETS:
+            r = one(table, test_set=test_set, effect=effect)
+            row += [num(get(r, column), 0) for column in ("n_interval_excludes_zero", "n_holm", "n_bh")]
+        rows.append(row)
+    return ["Effect", "Eval Unadj.", "Holm", "BH", "ITW Unadj.", "Holm", "BH"], rows
+
+
+def ceiling(tables: Tables, encoder: str = "wavlm-base"):
+    """tab:ceiling: the noise ceiling of the rank agreement at 40 dB."""
+    table = of_encoder(tables[CEILING], encoder)
+    table = table[table["condition"] == MAIN]
+    rows = []
+    for test_set, label in TEST_SETS:
+        for pooling in POOLINGS:
+            r = one(table, test_set=test_set, pooling=pooling)
+            rows.append([label, pooling] + [
+                value_ci(get(r, f"{name}_median"), get(r, f"{name}_low"), get(r, f"{name}_high"), 2)
+                for name in ("ceiling", "cross")] + [num(get(r, "observed_tau"), 2)])
+    return ["Set", "Pooling", r"Ceiling $\tau$", r"Cross-condition $\tau$", "All files"], rows
+
+
+def hubert(tables: Tables, encoder: str = "wavlm-base"):
+    """tab:hubert: units in the replication rule and units replicated, by group of findings."""
+    outcome = tables[HUBERT_OUTCOME]
+    rows, total = [], [0, 0]
+    for label, findings, conditions, test_set in REPLICATION_GROUPS:
+        part = outcome[outcome["finding"].isin(findings) & outcome["condition"].isin(conditions)]
+        if test_set is not None:
+            part = part[part["test_set"] == test_set]
+        counts = [int(part["n_in_rule"].sum()), int(part["n_replicated"].sum())]
+        total = [a + b for a, b in zip(total, counts)]
+        rows.append([label] + [num(count, 0) for count in counts])
+    assert total == [int(outcome["n_in_rule"].sum()), int(outcome["n_replicated"].sum())], \
+        "the groups do not cover the outcome table once"
+    rows.append(["Total"] + [num(count, 0) for count in total])
+    return ["Group", "In rule", "Replicated"], rows
+
+
+def hubert_layers(tables: Tables, encoder: str = "wavlm-base"):
+    """tab:hubert-layers: EER per layer in the two matched cells at 40 dB, statistics pooling."""
+    cells = tables[HUBERT_CELLS]
+    cells = cells[(cells["condition"] == MAIN) & (cells["pooling"] == "stats")]
+    selected = tables[HUBERT_SELECTED]
+    selected = selected[(selected["selection"] == "dev-selected") & (selected["pooling"] == "stats")]
+    chosen = {cell: get(one(selected, condition=condition), "layer")
+              for cell, condition in (("cc", BASE), ("tt", MAIN))}
+    rows = []
+    for layer in LAYERS:
+        row = [str(layer)]
+        for test_set, _ in TEST_SETS:
+            for cell in ("cc", "tt"):
+                text = num(get(one(cells, layer=layer, cell=cell), f"{test_set}_eer_mean"), 2)
+                row.append(rf"\textbf{{{text}}}" if chosen[cell] == layer else text)
+        rows.append(row)
+    return ["Layer", "Eval C", "Eval T", "ITW C", "ITW T"], rows
 
 
 TABLES: dict[str, dict] = {
@@ -486,6 +591,22 @@ TABLES: dict[str, dict] = {
     "tab:effects-other": {"build": effects_other, "label_cells": 2, "sources": [EFFECTS]},
     "tab:bca": {"build": bca, "label_cells": 3, "sources": [RANK]},
 }
+# The tables that the journal version adds.
+JOURNAL_TABLES: dict[str, dict] = {
+    "tab:multiple": {"build": multiple, "label_cells": 1, "sources": [MULTIPLE]},
+    "tab:ceiling": {"build": ceiling, "label_cells": 2, "sources": [CEILING]},
+    "tab:hubert": {"build": hubert, "label_cells": 1, "sources": [HUBERT_OUTCOME]},
+    "tab:hubert-layers": {"build": hubert_layers, "label_cells": 1, "sources": [HUBERT_CELLS, HUBERT_SELECTED]},
+}
+# The journal version: the tables of the article, and Tables S1 to S3 of Online Resource 1.
+ARTICLE: dict[str, dict] = {label: {**TABLES, **JOURNAL_TABLES}[label] for label in (
+    "tab:silence", "tab:main", "tab:effects", "tab:multiple", "tab:rank", "tab:ceiling", "tab:rankdetail",
+    "tab:duration", "tab:threshold", "tab:probes", "tab:hubert", "tab:hubert-layers")}
+ONLINE_RESOURCE: dict[str, dict] = {
+    "tab:bca": {"build": bca_encoders, "label_cells": 3, "sources": [RANK, HUBERT_RANK]},
+    "tab:effects-other": TABLES["tab:effects-other"],
+    "tab:effects-mean": {"build": effects_mean_by_set, "label_cells": 1, "sources": [EFFECTS]},
+}
 
 
 # Reading and writing ---------------------------------------------------------------------------
@@ -501,10 +622,11 @@ def read_tables(tables_dir: str, names: Sequence[str]) -> dict[str, pd.DataFrame
     return out
 
 
-def build(label: str, tables_dir: str, encoder: str = "wavlm-base") -> tuple[list[str], list[list[str]]]:
+def build(label: str, tables_dir: str, encoder: str = "wavlm-base",
+          registry: Mapping[str, dict] = TABLES) -> tuple[list[str], list[list[str]]]:
     """(header, rows) of the table with a LaTeX label, from the CSV files of ``tables_dir``."""
-    spec = TABLES[label]
-    return spec["build"](read_tables(tables_dir, spec["sources"]), encoder)
+    entry = registry[label]
+    return entry["build"](read_tables(tables_dir, entry["sources"]), encoder)
 
 
 def file_name(label: str) -> str:
@@ -512,24 +634,26 @@ def file_name(label: str) -> str:
     return label.partition(":")[2] + ".tex"
 
 
-def latex_body(label: str, header: Sequence[str], rows: Sequence[Sequence[str]]) -> str:
+def latex_body(label: str, header: Sequence[str], rows: Sequence[Sequence[str]],
+               registry: Mapping[str, dict] = TABLES) -> str:
     """The body of a tabular: comment lines with the label, sources and columns, then the rows."""
-    lines = [f"% {label}", "% sources: " + ", ".join(TABLES[label]["sources"]),
+    lines = [f"% {label}", "% sources: " + ", ".join(registry[label]["sources"]),
              "% columns: " + " | ".join(header)]
     lines.extend(" & ".join(row) + r" \\" for row in rows)
     return "\n".join(lines) + "\n"
 
 
 def write_tables(tables_dir: str, out_dir: str, labels: Sequence[str] | None = None,
-                 encoder: str = "wavlm-base", log: Callable[[str], None] = print) -> dict[str, str]:
+                 encoder: str = "wavlm-base", log: Callable[[str], None] = print,
+                 registry: Mapping[str, dict] = TABLES) -> dict[str, str]:
     """Write ``<out_dir>/<name>.tex`` for every table (or ``labels``). Returns label -> path."""
     os.makedirs(out_dir, exist_ok=True)
     written = {}
-    for label in (labels or TABLES):
-        header, rows = build(label, tables_dir, encoder)
+    for label in (labels or registry):
+        header, rows = build(label, tables_dir, encoder, registry)
         path = os.path.join(out_dir, file_name(label))
         with open(path, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(latex_body(label, header, rows))
+            fh.write(latex_body(label, header, rows, registry))
         log(f"{label}: {len(rows)} rows x {len(header)} columns -> {path}")
         written[label] = path
     return written

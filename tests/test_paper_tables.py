@@ -11,6 +11,7 @@ import importlib.util
 import os
 import sys
 
+import pandas as pd
 import pytest
 
 import paper_tables as PT
@@ -244,8 +245,12 @@ def test_the_comparison_finds_exactly_what_was_changed(folder, tmp_path):
 
 # The real manuscript and the original table script -------------------------------------------------
 
-def test_tables_match_the_manuscript(manuscript, result_tables):
-    report = M.compare_tables(result_tables, manuscript)
+def test_tables_match_the_manuscript(manuscript, online_resource, result_tables):
+    if online_resource is None:
+        report = M.compare_tables(result_tables, manuscript)
+    else:
+        report = pd.concat([M.compare_tables(result_tables, manuscript, registry=T.ARTICLE),
+                            M.compare_tables(result_tables, online_resource, registry=T.ONLINE_RESOURCE)])
     assert report.empty, "\n" + report.to_string(index=False)
 
 

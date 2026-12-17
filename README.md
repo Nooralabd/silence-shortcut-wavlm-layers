@@ -8,8 +8,11 @@ Nur Elabid and Mahmud Esad Arar, Fatih Sultan Mehmet Vakif University.
 Paper: N. Elabid and M. E. Arar, "Do Layer Rankings Survive Silence Trimming?
 The Silence Shortcut in Frozen WavLM Representations for Audio Deepfake
 Detection", arXiv:2611.32457, 2026, <https://arxiv.org/abs/2611.32457>.
-The code and the result tables of this arXiv version are the first release
+The code and the result tables of the arXiv version are the first release
 of this repository, archived on Zenodo: <https://doi.org/10.5281/zenodo.24506386>.
+The second release adds the code and the result tables of the journal
+version of the paper, which is under review; [CHANGELOG.md](CHANGELOG.md)
+lists what it adds.
 
 A frozen encoder (WavLM Base, HuBERT Base) produces the hidden states of every
 transformer layer once. They are pooled over time (mean, or mean and standard
@@ -18,6 +21,19 @@ is trained on ASVspoof 2019 LA audio that is either unchanged (`clean`) or
 stripped of leading and trailing silence (`trim40`, `trim20`, `trim15`), and
 tested on the ASVspoof 2019 LA evaluation set and, zero-shot, on In-the-Wild in
 all four train/test combinations.
+
+The journal version reports:
+
+- WavLM Base: all 12 layers, two pooling methods and five seeds, with
+  trimming at 40 dB for every layer and at 20 and 15 dB for layers 3 to 5
+  in all four cells; Holm and Benjamini-Hochberg adjustments of the effects
+  at 40 dB; the noise ceiling of the rank agreement.
+- HuBERT Base: the same design, analysed under the pre-registered
+  replication rule ([docs/analysis_plan_hubert.md](docs/analysis_plan_hubert.md)).
+- A condition in which the WebRTC voice activity detector replaces the
+  energy threshold (WavLM Base, layers 3 to 5).
+- The deviation of padded from unpadded features for WavLM Base, HuBERT
+  Base and WavLM Large, with the noise floor between two extractions.
 
 - [REPRODUCIBILITY.md](REPRODUCIBILITY.md): every table, figure and in-text
   number of the paper with its CSV, function and notebook; library versions.
@@ -53,13 +69,62 @@ src/ssl_silence/
   ranking.py      agreement between layer rankings
   padding.py      deviation of padded from unpadded features
   probes.py       acoustic probes
-  plots.py        figures
+  plots.py        figures (one function per figure, English or Turkish)
+  labels.py       every text of the figures in both languages
   verify.py       comparison of tensors, score files and tables
-  paper/          paper tables, manuscript parser, in-text numbers
+  paper/          paper tables, figures, manuscript parser, in-text numbers
 notebooks/        Colab runners: mount, clone, install, call functions
 tests/            pytest, CPU, synthetic data
 results/          the CSV tables behind the paper, with MANIFEST.csv (path, rows, sha256)
+  *.csv           WavLM Base
+  vad/            WavLM Base, voice activity detector in place of the energy threshold
+  hubert-base/    HuBERT Base
+  wavlm-large/    WavLM Large (padding deviation only)
+  measurements/   silence and trimming measurements of the audio (no encoder)
 ```
+
+## Tables and figures of the article
+
+Numbers are those of the journal version; "S" marks Online Resource 1.
+Files are under `results/`. Every table of WavLM Base and HuBERT Base
+except the padding tables is written by `notebooks/08_analysis.ipynb`
+through `analysis.ScoreTables`; the column "Function" names the function
+that computes it. Tables 1 and 2 (prior studies, dataset sizes) and
+Figure 1 (pipeline) are not computed from result files.
+
+| Item | File | Function | Notebook |
+|---|---|---|---|
+| Table 3, silence-only classifier | `measurements/silence_only_baseline.csv` | `silence.silence_only_baselines` | `notebooks/05_silence_measurements.ipynb` |
+| Table 4, selected configurations | `seed_summary.csv`, `selected_configs_eer_ci.csv` | `selection.seed_summary`, `effects.selected_configs_eer_ci` | `notebooks/08_analysis.ipynb` |
+| Table 5, effects of trimming, statistics pooling | `effects_2x2.csv` | `effects.effects_ci` | `notebooks/08_analysis.ipynb` |
+| Table 6, Holm and Benjamini-Hochberg | `multiple_comparisons_summary_wavlm-base.csv`, `multiple_comparisons_wavlm-base.csv` | `multiplicity.write_tables` | run as a module on `effects_2x2.csv` |
+| Table 7, rank agreement | `rank_agreement.csv`, `rank_agreement_layers.csv` | `ranking.rank_agreement_ci` | `notebooks/08_analysis.ipynb` |
+| Table 8, noise ceiling | `rank_noise_ceiling.csv`, `rank_noise_ceiling_splits.csv` | `ranking.noise_ceiling` | `notebooks/08_analysis.ipynb` |
+| Table 9, EER per layer in the matched cells | `cells_2x2.csv` | `effects.cells_table` | `notebooks/08_analysis.ipynb` |
+| Table 10, In-the-Wild by duration | `itw_by_duration.csv`, `itw_by_duration_ci.csv` | `effects.itw_by_duration`, `effects.itw_by_duration_ci` | `notebooks/08_analysis.ipynb` |
+| Table 11, trimming thresholds | `threshold_summary.csv`, `rank_agreement.csv`, `effects_2x2.csv`, `seed_summary.csv`, `fallback_counts.csv`, `measurements/trim_amount.csv` | `ranking.threshold_summary`, `shards.fallback_counts`, `silence.summarise_removed` | `notebooks/08_analysis.ipynb`, `notebooks/05_silence_measurements.ipynb` |
+| Table 12, probes | `probe_r2.csv` | `probes.run_probes` | `notebooks/07_probes.ipynb` |
+| Table 13, replication units with HuBERT Base | `hubert-base/replication_outcome.csv` (per unit: `hubert-base/replication_comparison.csv`; units of WavLM Base: `docs/replication_units.csv`) | `replication.compare_units`, `replication.outcome_table` | `notebooks/08_analysis.ipynb` |
+| Table 14, EER per layer of HuBERT Base | `hubert-base/cells_2x2.csv`, `hubert-base/selected_configs_eer_ci.csv` | `effects.cells_table`, `effects.selected_configs_eer_ci` | `notebooks/08_analysis.ipynb` |
+| Table S1, percentile and BCa intervals of tau | `rank_agreement.csv`, `hubert-base/rank_agreement.csv` | `ranking.rank_agreement_ci` | `notebooks/08_analysis.ipynb` |
+| Tables S2 and S3, remaining effects and mean pooling | `effects_2x2.csv` | `effects.effects_ci` | `notebooks/08_analysis.ipynb` |
+| Figure 2, leading silence | per-file measurement tables (not released; summary in `measurements/silence_summary.csv`) | `plots.silence_ecdf_figure` | `notebooks/05_silence_measurements.ipynb` |
+| Figure 3, padding deviation of three encoders | `padding_deviation_intervals.csv`, `padding_noise_floor_intervals.csv`, and the same two files in `hubert-base/` and `wavlm-large/` | `padding.deviation_intervals`, `padding.noise_floor`; `plots.padding_encoders_figure` | `notebooks/06_padding_deviation.ipynb` |
+| Figure 4, EER per layer | `seed_summary.csv` | `plots.layer_eer_figure` | `notebooks/09_paper_tables_and_figures.ipynb` |
+| Figure 5, four train/test cells | `cells_2x2.csv` | `plots.cells_figure` | `notebooks/09_paper_tables_and_figures.ipynb` |
+| Figure 6, effects by layer | `effects_2x2.csv` | `plots.effects_by_layer_figure` | `notebooks/09_paper_tables_and_figures.ipynb` |
+| Figure 7, change per attack | `per_attack_effect.csv` | `effects.per_attack_effect_ci`; `plots.per_attack_figure` | `notebooks/09_paper_tables_and_figures.ipynb` |
+| Figure 8, probes | `probe_r2.csv` | `plots.probe_figure` | `notebooks/07_probes.ipynb` |
+| Figure S1, effects of six configurations | `effects_2x2.csv` | `plots.effects_forest_figure` | `notebooks/09_paper_tables_and_figures.ipynb` |
+| Figure S2, effects by layer of both encoders | `effects_2x2.csv`, `hubert-base/effects_2x2.csv` | `plots.effects_encoders_figure` | `notebooks/09_paper_tables_and_figures.ipynb` |
+| Voice activity detector (text) | `vad/effects_2x2.csv`, `vad/effects_vad_and_trim40.csv`, `vad/cells_2x2.csv`, `vad/per_attack_effect.csv`, `vad/fallback_counts.csv`, `vad/removed_amount.csv`, `vad/clean_scores_check.csv` | `vad.side_by_side`, `vad.summarise_removed`, `effects.effects_ci`, `vad.clean_scores_check` | `notebooks/10_vad_condition.ipynb` |
+| Padding predictions for WavLM Large (text) | `wavlm-large/padding_floor_predictions.csv`, `wavlm-large/padding_mask_reduces.csv` | `padding.floor_predictions`, `padding.mask_reduces_deviation` | `notebooks/06_padding_deviation.ipynb` |
+
+The table bodies are built from these files by `ssl_silence.paper.tables`
+(`TABLES` for the arXiv version, `ARTICLE` and `ONLINE_RESOURCE` for the
+journal version), and the numbers of the running text by
+`ssl_silence.paper.intext`. [REPRODUCIBILITY.md](REPRODUCIBILITY.md) has
+the same map by LaTeX label.
 
 ## What can be run from this repository
 
@@ -70,7 +135,11 @@ results/          the CSV tables behind the paper, with MANIFEST.csv (path, rows
   tables and the in-text numbers are computed from.
   `pytest --manuscript <file.tex> --tables results` rebuilds every table of
   the paper and every registered in-text number and compares them with the
-  manuscript source (see [REPRODUCIBILITY.md](REPRODUCIBILITY.md)).
+  manuscript source (see [REPRODUCIBILITY.md](REPRODUCIBILITY.md)). For the
+  journal version, `--online-resource <file.tex>` names the source of
+  Online Resource 1; the article is then compared on its own tables and
+  Tables S1 to S3 with that file. The manuscript sources are not in this
+  repository.
 - **The functions.** Extraction, training, scoring, the bootstrap and every
   table are functions of `src/ssl_silence`. They read the root folder from
   `SSL_SILENCE_ROOT`, and the notebooks show the order of the calls. Outside
@@ -92,9 +161,12 @@ What cannot be run as it is:
   them. Features and scores are recomputed by the functions from the
   datasets.
 
-The repository holds the tables behind the paper only. Tables of the
-analyses of the plan are added with the version of the paper that reports
-them.
+The repository holds the tables behind the paper only: no audio, features,
+score files or per-file measurement tables, and no file larger than 5 MB.
+`wavlm-large/padding_deviation_files.csv` (one row per file and layer) is
+not included because of its size (7.3 MB); the per-layer values of Figure 3
+are in `padding_deviation_intervals.csv` and
+`padding_noise_floor_intervals.csv` of each encoder, which are released.
 
 ## Installation (local, CPU, tests)
 
@@ -171,7 +243,7 @@ checkpoints are selected on the development set only.
 | `notebooks/06_padding_deviation.ipynb` | T4 | deviation of padded from unpadded features of one encoder, with file-level intervals and the noise floor, after a check of the pre-registered files; WavLM Base: comparison with the original table; WavLM Large: the two predictions about the noise floor |
 | `notebooks/07_probes.ipynb` | CPU (high RAM, all cores) | acoustic probes of WavLM Base, compared with the original tables (gate A6) |
 | `notebooks/08_analysis.ipynb` | T4 (GPU not used) | metrics, intervals, effects, rank agreement and units of one encoder; WavLM Base: comparison with the original tables; HuBERT Base: the tables of the analysis plan, the paired differences to WavLM Base and the replication rule, after a check of the pre-registered files |
-| `notebooks/09_paper_tables_and_figures.ipynb` | CPU | tables and figures of the paper (planned; not written yet: the tables are built by `ssl_silence.paper.tables` and the figures by `ssl_silence.plots`) |
+| `notebooks/09_paper_tables_and_figures.ipynb` | CPU | the figures of the paper from the saved tables, in English and in Turkish (`figures/en/`, `figures/tr/`), each checked against its table; the tables of the paper are built by `ssl_silence.paper.tables` |
 | `notebooks/10_vad_condition.ipynb` | T4 | supplementary condition of WavLM Base, not in the analysis plan: leading and trailing non-speech removed by the WebRTC voice activity detector; extraction, 60 runs for layers 3 to 5, effects next to the condition trimmed at 40 dB |
 
 ## Citation
