@@ -42,3 +42,12 @@ and before any padding measurement on WavLM Large exists." This line is a
 leftover from drafting. The content of the file committed at `1ecf732` is
 the pre-registered plan; the line was left in place so that the file keeps
 the sha256 above.
+
+## Public record
+
+Commit `1ecf732` (19 November 2026) belongs to the private development
+repository and is not part of the history of this repository, which is a
+separate snapshot built from an allow-list (first commit `91682ef`,
+24 November 2026). The public record of the plan is release 1.0, archived on
+Zenodo (https://doi.org/10.5281/zenodo.24506386). It contains the three files
+with the sha256 values above and no result of HuBERT Base or WavLM Large.
